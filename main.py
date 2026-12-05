@@ -25,7 +25,7 @@ Health check (for your cron job)
 
 How it works
 ------------
-The server is the *referee*: it hosts the rooms (5-letter code, 2 seats: BLUE = orange half, RED = grey half), stores
+The server is the *referee*: it hosts the rooms (5-letter code, 2 seats; seat colour "blue" = the SILVER pieces on the orange half, "red" = the ORANGE pieces on the grey half), stores
 every move in Neon, accepts a move only from the player it belongs to, in the right sequence, validates it with the
 Sycoard rules engine (a Python port of the engine in index.html, checked move-for-move against the JavaScript one),
 and relays each accepted move to both players, who apply it with the same engine.  Sycoard has no dice and no hidden
@@ -317,7 +317,7 @@ _BYCR = {(p["c"], p["r"]): p["id"] for p in SY_POS}
 _DIRS = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
 SY_NB = [[_BYCR.get((p["c"] + dc, p["r"] + dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_LN = [[_BYCR.get((p["c"] + 2 * dc, p["r"] + 2 * dr), -1) for dc, dr in _DIRS] for p in SY_POS]
-SY_GREEN_DIR = {13: 1, 17: 2}                       # marked positions: leave only along the arrow
+SY_GREEN_DIR: Dict[int, int] = {}                    # the green circles of the final board are ordinary positions
 SY_SAFE_ROUTE = {0: 10, 3: 11, 27: 19, 30: 20}      # safe-spot arrows printed on the board (11 -> 3, 10 -> 4)
 SY_HOME: List[Dict[int, int]] = [{}, {}]
 for _p in SY_POS:
