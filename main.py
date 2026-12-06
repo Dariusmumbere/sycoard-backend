@@ -367,6 +367,16 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
                     put(m, plen + 1, over)
                 continue
             land = SY_LN[pos][d]
+            if land >= 0 and occ[land] >= 0 and jumps == 0 and not R.get("own"):
+                # two pieces side by side: leap over both onto the empty spot beyond them
+                land3, v2 = SY_NB[land][d], occ[land]
+
+                def prot(cell: int, vv: int) -> bool:
+                    return cell == SY_CENTER and vv // 14 != pid and vv % 14 == n and n in (1, 3, 4)
+
+                if land3 >= 0 and occ[land3] < 0 and not prot(m, v) and not prot(land, v2):
+                    put(land3, 2, [m, land])
+                continue
             if land < 0 or occ[land] >= 0:
                 continue
             yp, yn = v // 14, v % 14
