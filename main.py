@@ -314,7 +314,7 @@ for _r, _row in enumerate(_ROWS):
 SY_N = len(SY_POS)
 SY_CENTER = 15
 _BYCR = {(p["c"], p["r"]): p["id"] for p in SY_POS}
-_DIRS = [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+_DIRS = [(1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0), (0, 2), (0, -2)]   # diagonals + sideways / up / down
 SY_NB = [[_BYCR.get((p["c"] + dc, p["r"] + dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_LN = [[_BYCR.get((p["c"] + 2 * dc, p["r"] + 2 * dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_GREEN_DIR: Dict[int, int] = {}                    # the green circles of the final board are ordinary positions
@@ -354,7 +354,7 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
             out[pos] = (plen, list(over))
 
     def rec(pos: int, jumps: int, jsp: bool, bonus_used: bool, plen: int, over: List[int], first: bool) -> None:
-        dirs = [SY_GREEN_DIR[pos]] if (first and pos in SY_GREEN_DIR) else [0, 1, 2, 3]
+        dirs = [SY_GREEN_DIR[pos]] if (first and pos in SY_GREEN_DIR) else [0, 1, 2, 3, 4, 5, 6, 7]
         for d in dirs:
             m = SY_NB[pos][d]
             if m < 0:
