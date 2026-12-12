@@ -379,8 +379,6 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
             if R.get("sp"):
                 if jumps == 0:
                     ok = True
-                elif jumps == 1 and yn == R["sp"]:
-                    ok = True
                 elif jsp and not bonus_used:
                     ok = True
                     nb = True
