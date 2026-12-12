@@ -353,7 +353,7 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
         if o is None or o[0] > plen:
             out[pos] = (plen, list(over))
 
-    def rec(pos: int, jumps: int, jsp: bool, bonus_used: bool, plen: int, over: List[int], first: bool) -> None:
+    def rec(pos: int, jumps: int, jsp: bool, bonus_used: bool, plen: int, over: List[int], first: bool, ld: int = -1) -> None:
         dirs = [SY_GREEN_DIR[pos]] if (first and pos in SY_GREEN_DIR) else [0, 1, 2, 3, 4, 5, 6, 7]
         for d in dirs:
             m = SY_NB[pos][d]
@@ -388,12 +388,28 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
                 ok = jumps < R["max"]
             if not ok:
                 continue
+            if n == 13 and jumps >= 1 and not (d == ld and d < 4):   # 13: a second skip must continue in the same straight diagonal
+                continue
             nj = jsp or (bool(R.get("sp")) and yn == R["sp"])
             no = over + [m]
             put(land, plen + 1, no)
-            rec(land, jumps + 1, nj, nb, plen + 1, no, False)
+            rec(land, jumps + 1, nj, nb, plen + 1, no, False, d)
 
     rec(frm, 0, False, False, 1, [], True)
+    if n in (12, 13):               # straight leap over TWO adjacent pieces (12: own colour, any direction - 13: any colour, diagonal only)
+        for d in (range(4) if n == 13 else range(8)):
+            m1 = SY_NB[frm][d]
+            m2 = SY_NB[m1][d] if m1 >= 0 else -1
+            land = SY_NB[m2][d] if m2 >= 0 else -1
+            if land < 0 or occ[m1] < 0 or occ[m2] < 0 or occ[land] >= 0:
+                continue
+            a, b = occ[m1], occ[m2]
+            if n == 12 and (a // 14 != pid or b // 14 != pid):
+                continue
+            if (m1 == SY_CENTER and a // 14 != pid and a % 14 == n and a % 14 in (1, 3, 4)) or \
+               (m2 == SY_CENTER and b // 14 != pid and b % 14 == n and b % 14 in (1, 3, 4)):
+                continue
+            put(land, 2, [m1, m2])
     sr = SY_SAFE_ROUTE.get(frm)
     if sr is not None and occ[sr] < 0:
         put(sr, 2, [])
@@ -527,6 +543,7 @@ class Room:
         self.offline: "dict[int, float]" = {}   # seat -> since when it has been disconnected
         self.lock = asyncio.Lock()
         self.touched = time.time()
+        self.pending = None             # open undo / restart request: {kind, seat, ts}
 
 
 def rebuild_game(room: Room):
@@ -1119,6 +1136,10 @@ async def ws_endpoint(ws: WebSocket, code: str, token: str = "", watch: int = 0)
                 break
             elif kind == "action":
                 await handle_action(room, seat, ws, msg)
+            elif kind == "req":
+                await handle_req(room, seat, ws, msg)
+            elif kind == "req_reply":
+                await handle_req_reply(room, seat, ws, msg)
             elif kind in ("chat", "emoji"):
                 await handle_chat(room, seat, ws, msg, kind)
             elif kind == "rtc":
@@ -1206,6 +1227,7 @@ async def handle_action(room: Room, seat: int, ws: WebSocket, msg: dict):
             await send_safe(ws, {"type": "reject", "reason": "illegal"})
             return
         room.game = nxt
+        room.pending = None
         entry = {"seq": seq, "pid": pid, "action": action}
         room.log.append(entry)
         await broadcast(room, {"type": "action", **entry})
@@ -1218,6 +1240,67 @@ async def handle_action(room: Room, seat: int, ws: WebSocket, msg: dict):
         winner = nxt["winner"]
     if won:
         await conclude(room, seat_of_pid(room, winner) if winner in (0, 1) else None)
+
+
+async def handle_req(room: Room, seat: int, ws: WebSocket, msg: dict):
+    """A player asks to undo their last move or to restart the match; the opponent has to accept."""
+    async with room.lock:
+        kind = msg.get("kind")
+        if kind not in ("undo", "restart"):
+            return
+
+        async def no(reason: str):
+            await send_safe(ws, {"type": "req_result", "ok": False, "kind": kind, "reason": reason})
+
+        if room.status != "playing" or room.game is None or room.game["phase"] != "play":
+            return await no("The match is not in progress")
+        if room.meta.get("tcode"):
+            return await no("Not available in tournament matches")
+        pid = pid_of(room, seat)
+        if kind == "undo" and not any(e["pid"] == pid and e["action"].get("type") == "move" for e in room.log):
+            return await no("You have not made a move yet")
+        opp = room.sockets.get(1 - seat)
+        if opp is None:
+            return await no("Your opponent is offline")
+        room.pending = {"kind": kind, "seat": seat, "ts": time.time()}
+        await send_safe(ws, {"type": "req_sent", "kind": kind})
+        await send_safe(opp, {"type": "req", "kind": kind, "seat": seat})
+
+
+async def handle_req_reply(room: Room, seat: int, ws: WebSocket, msg: dict):
+    async with room.lock:
+        pend = room.pending
+        if not pend or pend["seat"] == seat or time.time() - pend["ts"] > 90:
+            room.pending = None
+            return
+        room.pending = None
+        kind = pend["kind"]
+        if room.status != "playing" or room.game is None or room.game["phase"] != "play":
+            return
+        if not msg.get("accept"):
+            await broadcast(room, {"type": "req_result", "ok": False, "kind": kind, "reason": "declined"}, spectators=False)
+            return
+        if kind == "undo":
+            rp = pid_of(room, pend["seat"])
+            idx = max((i for i, e in enumerate(room.log) if e["pid"] == rp and e["action"].get("type") == "move"), default=None)
+            if idx is None:
+                return
+            room.log = room.log[:idx]                   # back to the position before the requester's last move
+            keep = idx
+        else:
+            room.log = []
+            keep = 0
+            if (room.cfg or {}).get("deadline"):
+                room.cfg["deadline"] = int(time.time()) + int(room.cfg.get("minutes") or 15) * 60
+                await db_exec("UPDATE sycoard_rooms SET cfg=$2::jsonb, updated_at=now() WHERE code=$1", room.code, json.dumps(room.cfg))
+        rebuild_game(room)
+        if POOL:
+            await db_exec("DELETE FROM sycoard_moves WHERE code=$1 AND seq>=$2", room.code, keep)
+            await db_exec("UPDATE sycoard_rooms SET updated_at=now() WHERE code=$1", room.code)
+        await broadcast(room, {"type": "req_result", "ok": True, "kind": kind}, spectators=False)
+        await asyncio.gather(
+            *[send_safe(w, state_for(room, s, force=True)) for s, w in list(room.sockets.items())],
+            *[send_safe(w, state_for(room, -1, force=True, spectator=True)) for w in list(room.spectators)])
 
 
 async def handle_chat(room: Room, seat: int, ws: WebSocket, msg: dict, kind: str):
