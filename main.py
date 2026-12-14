@@ -84,6 +84,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -1134,6 +1135,8 @@ async def ws_endpoint(ws: WebSocket, code: str, token: str = "", watch: int = 0)
                 break
             elif kind == "action":
                 await handle_action(room, seat, ws, msg)
+            elif kind == "drag":
+                await handle_drag(room, seat, msg)
             elif kind == "req":
                 await handle_req(room, seat, ws, msg)
             elif kind == "req_reply":
@@ -1238,6 +1241,31 @@ async def handle_action(room: Room, seat: int, ws: WebSocket, msg: dict):
         winner = nxt["winner"]
     if won:
         await conclude(room, seat_of_pid(room, winner) if winner in (0, 1) else None)
+
+
+async def handle_drag(room: Room, seat: int, msg: dict):
+    """Live drag preview: the player on turn is sliding a piece.  Relayed (not stored, never changes the game) to the
+    opponent and the spectators so they can see the piece and its direction in real time."""
+    g = room.game
+    if room.status != "playing" or g is None or g["phase"] != "play":
+        return
+    pid = pid_of(room, seat)
+    if pid is None or g["awaiting"] != pid:
+        return
+    if not rate_ok(room, seat, "drag", 60, 1.0):
+        return
+    phase, n, x, y, to = msg.get("phase"), msg.get("n"), msg.get("x"), msg.get("y"), msg.get("to", -1)
+    if phase not in ("start", "move", "end") or isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 13:
+        return
+    for v in (x, y):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return
+    if isinstance(to, bool) or not isinstance(to, int) or not -1 <= to < SY_N:
+        to = -1
+    out = {"type": "drag", "pid": pid, "n": n, "phase": phase,
+           "x": round(max(-15.0, min(115.0, float(x))), 2), "y": round(max(-15.0, min(115.0, float(y))), 2), "to": to}
+    targets = [w for s, w in list(room.sockets.items()) if s != seat] + list(room.spectators)
+    await asyncio.gather(*[send_safe(w, out) for w in targets])
 
 
 async def handle_req(room: Room, seat: int, ws: WebSocket, msg: dict):
