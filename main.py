@@ -319,7 +319,7 @@ _DIRS = [(1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0), (0, 2), (0, -2)]  
 SY_NB = [[_BYCR.get((p["c"] + dc, p["r"] + dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_LN = [[_BYCR.get((p["c"] + 2 * dc, p["r"] + 2 * dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_GREEN_DIR: Dict[int, int] = {}                    # the green circles of the final board are ordinary positions
-SY_SAFE_ROUTE = {0: 10, 3: 11, 27: 19, 30: 20}      # safe-spot arrows printed on the board (11 -> 3, 10 -> 4)
+SY_SAFE_ROUTE = {0: 15, 3: 15, 27: 15, 30: 15}      # a piece on a white Safe-spot box may go straight to the centre spot
 SY_HOME: List[Dict[int, int]] = [{}, {}]
 for _p in SY_POS:
     if _p["n"] is not None:
