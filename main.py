@@ -319,7 +319,7 @@ _DIRS = [(1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (-2, 0), (0, 2), (0, -2)]  
 SY_NB = [[_BYCR.get((p["c"] + dc, p["r"] + dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_LN = [[_BYCR.get((p["c"] + 2 * dc, p["r"] + 2 * dr), -1) for dc, dr in _DIRS] for p in SY_POS]
 SY_GREEN_DIR: Dict[int, int] = {}                    # the green circles of the final board are ordinary positions
-SY_SAFE_ROUTE = {0: 15, 3: 15, 27: 15, 30: 15}      # a piece on a white Safe-spot box may go straight to the centre spot
+SY_SAFE_ROUTE = {0: 10, 3: 11, 27: 19, 30: 20}      # safe-spot arrows printed on the board (11 -> 3, 10 -> 4)
 SY_HOME: List[Dict[int, int]] = [{}, {}]
 for _p in SY_POS:
     if _p["n"] is not None:
@@ -332,11 +332,19 @@ def _rule(n: int) -> Dict[str, Any]:
     return _RULE.get(n, {"max": 1})
 
 
+SY_OPEN = {p["id"] for p in SY_POS if p["n"] is None}   # green, centre and lock spots: where the very first move of a game must land
+
+
+class _Occ(list):
+    rs: Optional[Dict[str, Any]] = None
+
+
 def sy_occ(st: Dict[str, Any]) -> List[int]:
-    occ = [-1] * SY_N
+    occ = _Occ([-1] * SY_N)
     for p in range(2):
         for n in range(1, 14):
             occ[st["pos"][p][n - 1]] = p * 14 + n
+    occ.rs = {"ban": st.get("ban") or [0, 0], "open": not st.get("moves")}   # ban[p] = piece p moved last turn · open = opening move
     return occ
 
 
@@ -387,16 +395,14 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
                 ok = jumps < R["max"]
             if not ok:
                 continue
-            if n == 13 and jumps >= 1 and not (d == ld and d < 4):   # 13: a second skip must continue in the same straight diagonal
-                continue
             nj = jsp or (bool(R.get("sp")) and yn == R["sp"])
             no = over + [m]
             put(land, plen + 1, no)
             rec(land, jumps + 1, nj, nb, plen + 1, no, False, d)
 
     rec(frm, 0, False, False, 1, [], True)
-    if n in (12, 13):               # straight leap over TWO adjacent pieces (12: own colour, any direction - 13: any colour, diagonal only)
-        for d in (range(4) if n == 13 else range(8)):
+    if n in (12, 13):               # straight leap over TWO adjacent pieces (12: own colour only - 13: any colour)
+        for d in range(8):
             m1 = SY_NB[frm][d]
             m2 = SY_NB[m1][d] if m1 >= 0 else -1
             land = SY_NB[m2][d] if m2 >= 0 else -1
@@ -413,7 +419,14 @@ def sy_reach(occ: List[int], pid: int, n: int, frm: int) -> Dict[int, List[int]]
     if sr is not None and occ[sr] < 0:
         put(sr, 2, [])
     occ[frm] = saved
-    return {k: v[1] for k, v in out.items()}
+    res = {k: v[1] for k, v in out.items()}
+    rs = getattr(occ, "rs", None)
+    if rs:
+        if rs["ban"][pid] == n:
+            return {}                                       # the same piece may not move two turns in a row
+        if rs["open"]:
+            res = {k: v for k, v in res.items() if k in SY_OPEN}   # opening move: green, centre or lock spot only
+    return res
 
 
 def sy_has_moves(st: Dict[str, Any], pid: int, occ: Optional[List[int]] = None) -> bool:
@@ -443,7 +456,8 @@ def eng_init(cfg: Dict[str, Any]) -> Dict[str, Any]:
     turn = 1 if cfg.get("start") == 1 else 0
     return {"v": 1, "players": players, "pos": pos, "turn": turn, "awaiting": turn, "phase": "play",
             "winner": None, "reason": None, "mode": "timed" if cfg.get("mode") == "timed" else "first7",
-            "minutes": int(cfg.get("minutes") or 15), "moves": 0, "jumps": [0, 0], "last": None}
+            "minutes": int(cfg.get("minutes") or 15), "moves": 0, "jumps": [0, 0], "last": None,
+            "lastN": [0, 0], "ban": [0, 0]}
 
 
 def _end_by_count(s: Dict[str, Any], ev: List[Dict[str, Any]], reason: str) -> None:
@@ -496,6 +510,7 @@ def eng_apply(state: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Optional[Dict[s
     ev.append({"t": "move", "pi": pid, "n": n, "from": frm, "to": to,
                "over": [{"pi": occ[m] // 14, "n": occ[m] % 14} for m in over]})
     s["last"] = {"pi": pid, "n": n, "from": frm, "to": to}
+    s.setdefault("lastN", [0, 0])[pid] = n
     now = sy_is_dom(s, pid, n)
     if now and not was:
         ev.append({"t": "dominate", "pi": pid, "n": n, "pos": to})
@@ -506,6 +521,9 @@ def eng_apply(state: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Optional[Dict[s
         s["reason"] = "safe" if sy_safe_win(s, pid) else "seven"
         ev.append({"t": "win", "pi": pid, "reason": s["reason"]})
         return s, ev, None
+    o2 = sy_occ(s)
+    o2.rs = {"ban": [0, 0], "open": False}                  # a piece is only barred while its owner has another piece that can move
+    s["ban"] = [next((L for L in [s["lastN"][p]] if L and any(k != L and sy_reach(o2, p, k, s["pos"][p][k - 1]) for k in range(1, 14))), 0) for p in range(2)]
     _finish_turn(s, ev)
     return s, ev, None
 
